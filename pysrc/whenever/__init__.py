@@ -2,7 +2,7 @@ from __future__ import annotations
 
 # Yes, we could get the version with importlib.metadata,
 # but we try to keep our import time as low as possible.
-__version__ = "0.10.1b0"
+__version__ = "0.11.0"
 
 # This could be derived from the imports below, but it's easier for static
 # analysis and IDEs if it's explicitly defined.
@@ -18,15 +18,9 @@ __all__ = (
     "ZonedDateTime",
     "PlainDateTime",
     # Deltas and time units
-    "DateDelta",
     "TimeDelta",
-    "DateTimeDelta",
     "ItemizedDelta",
     "ItemizedDateDelta",
-    "years",
-    "months",
-    "weeks",
-    "days",
     "hours",
     "minutes",
     "seconds",
@@ -38,11 +32,9 @@ __all__ = (
     "StaleOffsetWarning",
     "NaiveArithmeticWarning",
     "PotentialDstBugWarning",
-    "WheneverDeprecationWarning",
     "SkippedTime",
     "RepeatedTime",
     "InvalidOffsetError",
-    "ImplicitlyIgnoringDST",
     "TimeZoneNotFoundError",
     # Enums/constants
     "Weekday",
@@ -70,16 +62,10 @@ _LAZY_MODULES = {
         "OffsetDateTime",
         "ZonedDateTime",
         "PlainDateTime",
-        "DateDelta",
         "TimeDelta",
-        "DateTimeDelta",
         "ItemizedDelta",
         "ItemizedDateDelta",
         # Unit constructors
-        "years",
-        "months",
-        "weeks",
-        "days",
         "hours",
         "minutes",
         "seconds",
@@ -91,19 +77,15 @@ _LAZY_MODULES = {
         "StaleOffsetWarning",
         "NaiveArithmeticWarning",
         "PotentialDstBugWarning",
-        "WheneverDeprecationWarning",
         "SkippedTime",
         "RepeatedTime",
         "InvalidOffsetError",
-        "ImplicitlyIgnoringDST",
         "TimeZoneNotFoundError",
         # Other
         "reset_system_tz",
         "_EXTENSION_LOADED",
         # Unpickle functions
         "_unpkl_date",
-        "_unpkl_ddelta",
-        "_unpkl_dtdelta",
         "_unpkl_iddelta",
         "_unpkl_idelta",
         "_unpkl_inst",
@@ -164,20 +146,12 @@ def __getattr__(name: str) -> object:
         return _get_tzpath()
     if name == "AnyDelta":
         from ._core import (
-            DateDelta,
-            DateTimeDelta,
             ItemizedDateDelta,
             ItemizedDelta,
             TimeDelta,
         )
 
-        val = (
-            DateDelta
-            | TimeDelta
-            | DateTimeDelta
-            | ItemizedDelta
-            | ItemizedDateDelta
-        )
+        val = TimeDelta | ItemizedDelta | ItemizedDateDelta
         globals()["AnyDelta"] = val
         return val
     raise AttributeError(f"module '{__name__}' has no attribute '{name}'")

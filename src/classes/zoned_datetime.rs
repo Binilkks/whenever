@@ -3,7 +3,7 @@ use crate::{
         date::Date,
         instant::Instant,
         itemized_date_delta::ItemizedDateDelta,
-        itemized_delta::{ItemizedDelta, handle_delta_unit_kwargs},
+        itemized_delta::{self, ItemizedDelta, handle_delta_unit_kwargs},
         offset_datetime::OffsetDateTime,
         plain_datetime::{DateTime, set_components_from_kwargs},
         time::Time,
@@ -238,12 +238,6 @@ impl ZonedDateTime {
         self.without_tz().with_date_in_tz(new_date, &self.tz)
     }
 
-    pub(crate) fn shift_default(&self, delta: ItemizedDelta) -> Option<OffsetDateTime> {
-        let (months, days, tdelta) = delta.to_components()?;
-        self.without_tz()
-            .shift_in_tz(months, days, tdelta, &self.tz)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn shift(
         &self,
@@ -297,24 +291,6 @@ impl OffsetDateTime {
                 .with_offset(later)
             }
         }
-    }
-
-    pub(crate) fn shift_in_tz(
-        self,
-        months: DeltaMonths,
-        days: DeltaDays,
-        tdelta: TimeDelta,
-        tz: &TimeZone,
-    ) -> Option<OffsetDateTime> {
-        let shifted_by_date = if !months.is_zero() || !days.is_zero() {
-            self.with_date_in_tz(self.date.shift(months, days)?, tz)?
-        } else {
-            self
-        };
-        shifted_by_date
-            .instant()
-            .shift(tdelta)?
-            .to_offset(shifted_by_date.offset)
     }
 }
 
@@ -605,18 +581,15 @@ fn shift_operator(
 
     if let Some(d) = arg.extract(*state.time_delta_type) {
         tdelta = d;
-    } else if let Some(d) = arg.extract(*state.date_delta_type) {
-        months = d.months;
-        days = d.days;
-    } else if let Some(d) = arg.extract(*state.datetime_delta_type) {
-        months = d.ddelta.months;
-        days = d.ddelta.days;
-        tdelta = d.tdelta;
-    } else if let Some(d) = arg.extract(*state.itemized_date_delta_type) {
+    } else if arg.type_().as_py_obj() == *state.itemized_date_delta_type {
+        let tup = arg.getattr(c"_to_tuple")?.call0()?;
+        let d = ItemizedDateDelta::from_py_tuple(*tup)?;
         let (m, dy) = d.to_months_days().ok_or_range_err()?;
         months = m;
         days = dy;
-    } else if let Some(d) = arg.extract(*state.itemized_delta_type) {
+    } else if arg.type_().as_py_obj() == *state.itemized_delta_type {
+        let tup = arg.getattr(c"_to_tuple")?.call0()?;
+        let d = ItemizedDelta::from_py_tuple(*tup)?;
         let (m, dy, td) = d.to_components().ok_or_range_err()?;
         months = m;
         days = dy;
@@ -783,15 +756,6 @@ fn to_stdlib(cls: HeapType<ZonedDateTime>, slf: &ZonedDateTime) -> PyReturn {
         }
         .own()?,
     )
-}
-
-fn py_datetime(cls: HeapType<ZonedDateTime>, slf: &ZonedDateTime) -> PyReturn {
-    warn_with_class(
-        *cls.state().warn_deprecation,
-        c"py_datetime() is deprecated. Use to_stdlib() instead.",
-        1,
-    )?;
-    to_stdlib(cls, slf)
 }
 
 fn to_instant(cls: HeapType<ZonedDateTime>, slf: &ZonedDateTime) -> PyReturn {
@@ -1126,19 +1090,6 @@ fn from_system_tz(cls: HeapType<ZonedDateTime>, args: PyTuple, kwargs: Option<Py
     .assume_tz_unchecked(tz, cls)
 }
 
-fn from_py_datetime(cls: HeapType<ZonedDateTime>, arg: PyObj) -> PyReturn {
-    let state = cls.state();
-    warn_with_class(
-        *state.warn_deprecation,
-        c"from_py_datetime() is deprecated. Use ZonedDateTime() constructor instead.",
-        1,
-    )?;
-    let Some(dt) = arg.cast_allow_subclass::<PyDateTime>() else {
-        raise_type_err("argument must be a datetime.datetime instance")?
-    };
-    from_py_datetime_inner(cls, dt)
-}
-
 fn from_py_datetime_inner(cls: HeapType<ZonedDateTime>, dt: PyDateTime) -> PyReturn {
     let state = cls.state();
     let tzinfo = dt.tzinfo();
@@ -1424,18 +1375,15 @@ fn shift_method(
             };
             if let Some(d) = arg.extract(*state.time_delta_type) {
                 tdelta = d;
-            } else if let Some(d) = arg.extract(*state.date_delta_type) {
-                months = d.months;
-                days = d.days;
-            } else if let Some(d) = arg.extract(*state.datetime_delta_type) {
-                months = d.ddelta.months;
-                days = d.ddelta.days;
-                tdelta = d.tdelta;
-            } else if let Some(d) = arg.extract(*state.itemized_date_delta_type) {
+            } else if arg.type_().as_py_obj() == *state.itemized_date_delta_type {
+                let tup = arg.getattr(c"_to_tuple")?.call0()?;
+                let d = ItemizedDateDelta::from_py_tuple(*tup)?;
                 let (m, dy) = d.to_months_days().ok_or_range_err()?;
                 months = m;
                 days = dy;
-            } else if let Some(d) = arg.extract(*state.itemized_delta_type) {
+            } else if arg.type_().as_py_obj() == *state.itemized_delta_type {
+                let tup = arg.getattr(c"_to_tuple")?.call0()?;
+                let d = ItemizedDelta::from_py_tuple(*tup)?;
                 let (m, dy, td) = d.to_components().ok_or_range_err()?;
                 months = m;
                 days = dy;
@@ -1505,30 +1453,11 @@ fn difference(cls: HeapType<ZonedDateTime>, slf: &ZonedDateTime, arg: PyObj) -> 
     inst_a.diff(inst_b).to_obj(*state.time_delta_type)
 }
 
-fn start_of_day(cls: HeapType<ZonedDateTime>, slf: &ZonedDateTime) -> PyReturn {
-    let state = cls.state();
-    warn_with_class(
-        *state.warn_deprecation,
-        c"start_of_day() is deprecated; use start_of(\"day\") instead.",
-        1,
-    )?;
-    let (dt, _) = slf.without_offset().start_of_unit(*state.str_day, state)?;
-    ZonedDateTime::resolve_using_disambiguate(
-        dt.date,
-        dt.time,
-        &slf.tz,
-        Disambiguate::Compatible,
-        *state.exc_repeated,
-        *state.exc_skipped,
-    )?
-    .assume_tz_unchecked(slf.tz.clone(), cls)
-}
-
 fn day_length(cls: HeapType<ZonedDateTime>, slf: &ZonedDateTime) -> PyReturn {
-    let ZonedDateTime { date, ref tz, .. } = *slf;
+    let ZonedDateTime { date, tz, .. } = slf;
     let state = cls.state();
     let start_of_day = ZonedDateTime::resolve_using_disambiguate(
-        date,
+        *date,
         Time::MIDNIGHT,
         tz,
         Disambiguate::Compatible,
@@ -1753,18 +1682,20 @@ fn zoned_since(
         SinceUntilKwargs::Total(unit) => {
             zoned_since_float(a.without_tz(), b, target_date, unit, neg)
         }
-        SinceUntilKwargs::InUnits(units, round_mode, round_increment) => zoned_since_in_units(
-            a.without_tz(),
-            a_inst,
-            b,
-            target_date,
-            units,
-            round_mode,
-            round_increment,
-            neg,
-        )
-        .ok_or_range_err()?
-        .to_obj(*state.itemized_delta_type),
+        SinceUntilKwargs::InUnits(units, round_mode, round_increment) => {
+            let result = zoned_since_in_units(
+                a.without_tz(),
+                a_inst,
+                b,
+                target_date,
+                units,
+                round_mode,
+                round_increment,
+                neg,
+            )
+            .ok_or_range_err()?;
+            itemized_delta::to_py(result, state)
+        }
     }
 }
 
@@ -1994,11 +1925,6 @@ static mut METHODS: &[PyMethodDef] = &[
     ),
     method1!(ZonedDateTime, exact_eq, doc::EXACTTIME_EXACT_EQ),
     method0!(ZonedDateTime, to_stdlib, doc::BASICCONVERSIONS_TO_STDLIB),
-    method0!(
-        ZonedDateTime,
-        py_datetime,
-        doc::BASICCONVERSIONS_PY_DATETIME
-    ),
     method0!(ZonedDateTime, to_instant, doc::EXACTANDLOCALTIME_TO_INSTANT),
     method0!(ZonedDateTime, to_plain, doc::EXACTANDLOCALTIME_TO_PLAIN),
     method0!(ZonedDateTime, date, doc::LOCALTIME_DATE),
@@ -2042,11 +1968,6 @@ static mut METHODS: &[PyMethodDef] = &[
         ml_flags: METH_CLASS | METH_VARARGS | METH_KEYWORDS,
         ml_doc: doc::ZONEDDATETIME_FROM_SYSTEM_TZ.as_ptr(),
     },
-    classmethod1!(
-        ZonedDateTime,
-        from_py_datetime,
-        doc::BASICCONVERSIONS_FROM_PY_DATETIME
-    ),
     method0!(ZonedDateTime, timestamp, doc::EXACTTIME_TIMESTAMP),
     method0!(
         ZonedDateTime,
@@ -2092,7 +2013,6 @@ static mut METHODS: &[PyMethodDef] = &[
     method_kwargs!(ZonedDateTime, add, doc::ZONEDDATETIME_ADD),
     method_kwargs!(ZonedDateTime, subtract, doc::ZONEDDATETIME_SUBTRACT),
     method1!(ZonedDateTime, difference, doc::EXACTTIME_DIFFERENCE),
-    method0!(ZonedDateTime, start_of_day, doc::ZONEDDATETIME_START_OF_DAY),
     method0!(ZonedDateTime, day_length, doc::ZONEDDATETIME_DAY_LENGTH),
     method_kwargs!(ZonedDateTime, round, doc::ZONEDDATETIME_ROUND),
     method_kwargs!(ZonedDateTime, since, doc::ZONEDDATETIME_SINCE),
