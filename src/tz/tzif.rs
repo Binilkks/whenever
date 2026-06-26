@@ -71,6 +71,7 @@ impl TimeZone {
             })
     }
 
+    // TODO: take DateTime instead of EpochSecs
     /// Get the UTC offset at the given local time (expressed in epoch seconds).
     pub fn ambiguity_for_local(&self, t: EpochSecs) -> Ambiguity {
         bisect(&self.offsets_by_local, t)
@@ -86,8 +87,12 @@ impl TimeZone {
                     Ordering::Equal => Ambiguity::Unambiguous(offset),
                     // SAFETY: The shifts here are unchecked since they were
                     // calculated from the offsets themselves.
-                    Ordering::Less => Ambiguity::Fold(offset, offset.shift(ambiguity).unwrap()),
-                    Ordering::Greater => Ambiguity::Gap(offset.shift(ambiguity).unwrap(), offset),
+                    Ordering::Less => {
+                        Ambiguity::Fold(next_transition, offset, offset.shift(ambiguity).unwrap())
+                    }
+                    Ordering::Greater => {
+                        Ambiguity::Gap(next_transition, offset.shift(ambiguity).unwrap(), offset)
+                    }
                 }
             })
             // If the time is after the last transition, use the POSIX TZ string
@@ -534,12 +539,20 @@ mod tests {
         Ambiguity::Unambiguous(offset.try_into().unwrap())
     }
 
-    fn fold(off1: i32, off2: i32) -> Ambiguity {
-        Ambiguity::Fold(off1.try_into().unwrap(), off2.try_into().unwrap())
+    fn fold(t: i64, off1: i32, off2: i32) -> Ambiguity {
+        Ambiguity::Fold(
+            t.try_into().unwrap(),
+            off1.try_into().unwrap(),
+            off2.try_into().unwrap(),
+        )
     }
 
-    fn gap(off1: i32, off2: i32) -> Ambiguity {
-        Ambiguity::Gap(off1.try_into().unwrap(), off2.try_into().unwrap())
+    fn gap(t: i64, off1: i32, off2: i32) -> Ambiguity {
+        Ambiguity::Gap(
+            t.try_into().unwrap(),
+            off1.try_into().unwrap(),
+            off2.try_into().unwrap(),
+        )
     }
 
     #[test]
@@ -691,12 +704,20 @@ mod tests {
         // Start of the gap
         assert_eq!(
             tzif.ambiguity_for_local(EpochSecs::new_unchecked(-712150200 - 37800)),
-            Ambiguity::Gap(Offset::new_unchecked(-36000), Offset::new_unchecked(-37800)),
+            Ambiguity::Gap(
+                EpochSecs::new_unchecked(-712186200),
+                Offset::new_unchecked(-36000),
+                Offset::new_unchecked(-37800)
+            ),
         );
         // Just before end of gap
         assert_eq!(
             tzif.ambiguity_for_local(EpochSecs::new_unchecked(-712150200 - 37800 + 1800 - 1)),
-            Ambiguity::Gap(Offset::new_unchecked(-36000), Offset::new_unchecked(-37800)),
+            Ambiguity::Gap(
+                EpochSecs::new_unchecked(-712186200),
+                Offset::new_unchecked(-36000),
+                Offset::new_unchecked(-37800)
+            ),
         );
         // End of gap
         assert_eq!(
@@ -765,11 +786,11 @@ mod tests {
             // Just before times become ambiguous
             (-2450995201, unambig(1050)),
             // At the moment times becomes ambiguous
-            (-2450995200, fold(1050, 0)),
+            (-2450995200, fold(-2450994150, 1050, 0)),
             // Short before the clock change, short enough for ambiguity!
-            (-2450995902 + 1050, fold(1050, 0)),
+            (-2450995902 + 1050, fold(-2450994150, 1050, 0)),
             // A second before the clock change (ambiguity!)
-            (-2450995201 + 1050, fold(1050, 0)),
+            (-2450995201 + 1050, fold(-2450994150, 1050, 0)),
             // At the exact clock change (no ambiguity)
             (-2450995200 + 1050, unambig(0)),
             // Directly after the clock change (no ambiguity)
@@ -780,30 +801,30 @@ mod tests {
             // Just before the clock change
             (-1693702801 + 3600, unambig(3600)),
             // At the exact clock change (ambiguity!)
-            (-1693702800 + 3600, gap(7200, 3600)),
+            (-1693702800 + 3600, gap(-1693695600, 7200, 3600)),
             // Right after the clock change (ambiguity)
-            (-1693702793 + 3600, gap(7200, 3600)),
+            (-1693702793 + 3600, gap(-1693695600, 7200, 3600)),
             // Slightly before the gap ends (ambiguity)
-            (-1693702801 + 7200, gap(7200, 3600)),
+            (-1693702801 + 7200, gap(-1693695600, 7200, 3600)),
             // The gap ends (no ambiguity)
             (-1693702800 + 7200, unambig(7200)),
             // A sample of other times
             (700387500, unambig(3600)),
-            (701834700, gap(7200, 3600)),
+            (701834700, gap(701838000, 7200, 3600)),
             (715302300, unambig(7200)),
             // ---- Transitions after the last explicit one need to use the POSIX TZ string
             // before gap
             (2216249999 + 3600, unambig(3600)),
             // gap starts
-            (2216250000 + 3600, gap(7200, 3600)),
+            (2216250000 + 3600, gap(2216253600, 7200, 3600)),
             // gap ends
             (2216250000 + 7200, unambig(7200)),
             // somewhere in summer
             (2216290000, unambig(7200)),
             // Fold starts
-            (2645056800, fold(7200, 3600)),
+            (2645056800, fold(2645060400, 7200, 3600)),
             // In the fold
-            (2645056940, fold(7200, 3600)),
+            (2645056940, fold(2645060400, 7200, 3600)),
             // end of the fold
             (2645056800 + 3600, unambig(3600)),
         ];
